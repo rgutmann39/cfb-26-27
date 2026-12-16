@@ -28,7 +28,7 @@
     <section class="card" id="leaderboard-section">
       <div class="section-head">
         <h2><span class="ico" aria-hidden="true">🏆</span> Leaderboard</h2>
-        <p class="hint">Points = sum of each correct pick's game value. Bar shows points earned, with the faint part showing points still in play.</p>
+        <p class="hint">A correct pick earns that game's point value. The badge next to each name is that player's column label in the pick grid.</p>
       </div>
       <ol class="leaderboard" id="leaderboard"></ol>
     </section>
@@ -40,10 +40,10 @@
           <span role="listitem"><i class="sw win">✓</i> Covered</span>
           <span role="listitem"><i class="sw loss">✗</i> Didn't cover</span>
           <span role="listitem"><i class="sw push">P</i> Push</span>
-          <span role="listitem"><i class="sw live"></i> Live (covering / not)</span>
-          <span role="listitem"><i class="sw pending"></i> Upcoming</span>
+          <span role="listitem"><i class="sw pending"></i> Not final yet</span>
         </div>
       </div>
+      <p class="grid-note">Columns follow the leaderboard, with #1 on the far right. Picks are graded once a game is final. Tap or hover any cell for details.</p>
       <div class="grid-wrap" id="grid-wrap">
         <table class="grid" id="grid"></table>
       </div>

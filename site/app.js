@@ -3,13 +3,11 @@
 
   const $ = (sel) => document.querySelector(sel);
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-  const fmtSpread = (n) => (n > 0 ? `+${n}` : n === 0 ? "PK" : `${n}`).replace(".0", "");
-  const RESULT_TEXT = {
-    win: "Covered ✓", loss: "Didn't cover ✗", push: "Push",
-    "live-win": "Live: covering", "live-loss": "Live: not covering", "live-push": "Live: on the number",
-    pending: "Upcoming", void: "Game canceled", none: "No pick",
-  };
-  const MARK = { win: "✓", loss: "✗", push: "P", "live-win": "✓", "live-loss": "✗", "live-push": "P" };
+  const fmtSpread = (n) => (n > 0 ? `+${n}` : n === 0 ? "PK" : `${n}`).replace(".0", "").replace("-", "−");
+  const plural = (n) => `${n} pt${n === 1 ? "" : "s"}`;
+  // Only final games are graded; upcoming and in-progress picks stay neutral.
+  const RESULT_TEXT = { win: "Covered ✓", loss: "Didn't cover ✗", push: "Push", pending: "Not final yet", void: "Game canceled", none: "No pick" };
+  const MARK = { win: "✓", loss: "✗", push: "P" };
 
   function logo(team, cls = "logo") {
     if (!team || !team.logo) return `<span class="logo-fallback">${esc(team?.abbr || "?")}</span>`;
@@ -32,12 +30,26 @@
     }
   }, true);
 
-  function shortName(name, all) {
-    const parts = name.split(/\s+/);
-    if (parts.length < 2) return name;
-    const candidate = `${parts[0]} ${parts[parts.length - 1][0]}.`;
-    const clash = all.filter((n) => n !== name && n.split(/\s+/)[0] === parts[0] && n.split(/\s+/).pop()[0] === parts[parts.length - 1][0]);
-    return clash.length ? name : candidate;
+  /** Short, unique initials per player: "Jacob William Stotzky" → "JWS", "Sam N" → "SN". */
+  function initialsFor(names) {
+    const words = (n) => n.split(/\s+/).filter(Boolean);
+    const out = {};
+    const tryKeys = [
+      (w) => w.map((x) => x[0]).join("").slice(0, 3),
+      (w) => w[0].slice(0, 2) + (w.length > 1 ? w[w.length - 1][0] : ""),
+      (w) => w[0].slice(0, 3),
+    ];
+    for (const f of tryKeys) {
+      const pending = names.filter((n) => !out[n]);
+      const keys = pending.map((n) => f(words(n)).toUpperCase());
+      pending.forEach((n, i) => {
+        const k = keys[i];
+        const clash = keys.filter((x) => x === k).length > 1 || Object.values(out).includes(k);
+        if (!clash) out[n] = k;
+      });
+    }
+    names.forEach((n, i) => { if (!out[n]) out[n] = words(n)[0].slice(0, 2).toUpperCase() + (i + 1); });
+    return out;
   }
 
   const dayFmt = new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric" });
@@ -47,16 +59,13 @@
   function renderScoreboard(data) {
     const games = data.games;
     const final = games.filter((g) => g.state === "post").length;
-    const live = games.filter((g) => g.state === "in").length;
     const awarded = games.filter((g) => g.state === "post").reduce((s, g) => s + g.points, 0);
     const next = games.find((g) => g.state === "pre");
-    const leader = data.players[0];
     const leaders = data.players.filter((p) => p.rank === 1);
     const cells = [
       ["Games final", `${final}<small> / ${games.length}</small>`],
-      ["Live now", `${live}`],
       ["Points decided", `${awarded}<small> / ${data.total_points}</small>`],
-      ["Leader", leader ? (leaders.length > 1 ? `${leaders.length}-way tie` : esc(leader.name.split(" ")[0])) : "—"],
+      ["Leader", leaders.length > 1 ? `${leaders.length}-way tie` : leaders.length ? esc(leaders[0].name.split(" ")[0]) : "—"],
       ["Next kickoff", next ? `${dayFmt.format(new Date(next.date)).replace(/^\w+, /, "")}<small> ${timeFmt.format(new Date(next.date))}</small>` : "—"],
     ];
     $("#scoreboard").innerHTML = cells
@@ -64,16 +73,16 @@
       .join("");
   }
 
-  function renderLeaderboard(data) {
+  function renderLeaderboard(data, initials) {
     const max = Math.max(1, ...data.players.map((p) => p.max_points));
-    const head = `<li class="lb-row head" aria-hidden="true"><span>Rank</span><span>Player</span><span class="h-bar">Progress</span><span style="text-align:right">Pts</span><span style="text-align:right">W–L–P</span><span class="h-pct" style="text-align:right">Win %</span></li>`;
+    const head = `<li class="lb-row head" aria-hidden="true"><span>#</span><span>Player</span><span class="h-bar">Progress</span><span class="num">Pts</span><span class="num">W–L–P</span><span class="h-pct num">Win %</span></li>`;
     const rows = data.players.map((p) => {
       const r = p.record;
       const pct = p.pct == null ? "—" : (p.pct * 100).toFixed(0) + "%";
       const rankCls = p.rank <= 3 ? ` r${p.rank}` : "";
       return `<li class="lb-row${p.rank === 1 ? " leader" : ""}">
         <span class="rank${rankCls}" aria-label="Rank ${p.rank}">${p.tied ? "T" : ""}${p.rank}</span>
-        <span class="lb-name" title="${esc(p.name)}">${esc(p.name)}</span>
+        <span class="lb-name" title="${esc(p.name)}"><span class="ini" aria-hidden="true">${esc(initials[p.name])}</span>${esc(p.name)}</span>
         <div class="bar" role="img" aria-label="${p.points} points earned, up to ${p.max_points} possible">
           <div class="possible" style="width:${(p.max_points / max) * 100}%"></div>
           <div class="earned" style="width:${(p.points / max) * 100}%"></div>
@@ -87,33 +96,33 @@
   }
 
   function gameCell(g) {
-    const [a, b] = g.teams;
-    const scored = g.state === "in" || g.state === "post";
-    const side = (t) => {
-      const cls = g.state === "post" && g.cover ? (g.cover === t.name ? " covered" : g.cover === "push" ? "" : " lost") : "";
-      const rank = t.rank ? `<span class="vs">${t.rank}</span> ` : "";
-      return `<span class="side${cls}">${logo(t)}${rank}<span class="nm">${esc(t.abbr || t.name)}</span>${scored ? `<span class="sc">${t.score}</span>` : ""}</span>`;
+    const showScore = g.state === "post" || g.state === "in";
+    const row = (t) => {
+      const cls = g.state === "post" && g.cover && g.cover !== "push" ? (g.cover === t.name ? " covered" : " lost") : "";
+      return `<div class="t${cls}">${logo(t)}<span class="ab">${esc(t.abbr || t.name)}</span>${showScore && t.score != null ? `<span class="sc">${t.score}</span>` : ""}</div>`;
     };
-    let status;
-    if (g.state === "post") status = `<span class="final">FINAL</span>`;
-    else if (g.state === "in") status = `<span class="live-tag">LIVE</span> ${esc(g.detail)}`;
-    else if (g.state === "void") status = `<span class="final">CANCELED</span>`;
-    else status = timeFmt.format(new Date(g.date));
-    const line = g.line ? `<span class="line">${esc(g.line.favorite)} ${fmtSpread(g.line.spread)}</span>` : "";
-    return `<div class="game">
-      <div class="bowl" title="${esc(g.bowl)}">${esc(g.bowl)}</div>
-      <span class="pts-badge" title="Worth ${g.points} point${g.points === 1 ? "" : "s"}">${g.points} pt${g.points === 1 ? "" : "s"}</span>
-      <div class="matchup">${side(a)}<span class="vs">vs</span>${side(b)}</div>
-      <div class="status">${status}${line}</div>
+    const fav = g.line ? g.teams.find((t) => t.name === g.line.favorite) : null;
+    const line = g.line ? `${esc(fav?.abbr || g.line.favorite)} ${fmtSpread(g.line.spread)}` : "";
+    let status = "";
+    if (g.state === "in") status = `<div class="st live"><span class="dot" aria-hidden="true"></span>${esc(g.detail || "Live")}</div>`;
+    else if (g.state === "post") status = `<div class="st">Final</div>`;
+    else if (g.state === "void") status = `<div class="st">Canceled</div>`;
+    else status = `<div class="st">${timeFmt.format(new Date(g.date))}</div>`;
+    return `<div class="g" data-game="${esc(g.id)}">
+      <div class="bowl">${esc(g.bowl)}</div>
+      ${row(g.teams[0])}${row(g.teams[1])}
+      <div class="meta"><span>${line}</span><span class="pts" title="Worth ${plural(g.points)}">${g.points}pt</span></div>
+      ${status}
     </div>`;
   }
 
-  function renderGrid(data) {
-    const players = data.players;
-    const names = players.map((p) => p.name);
-    let html = `<thead><tr><th class="game-h" scope="col">Game · line · points</th>${players
-      .map((p) => `<th scope="col" title="${esc(p.name)}">${esc(shortName(p.name, names))}<span class="pl-pts">${p.points}</span></th>`)
-      .join("")}</tr></thead><tbody>`;
+  function renderGrid(data, initials) {
+    // Leaderboard order, read right-to-left: rank 1 sits in the far-right column.
+    const players = [...data.players].reverse();
+    let html = `<colgroup><col class="c-game">${players.map(() => "<col>").join("")}</colgroup>
+      <thead><tr><th class="game-h" scope="col">Game</th>${players
+        .map((p) => `<th scope="col" class="ph${p.rank === 1 ? " lead" : ""}" title="${esc(p.name)} · ${plural(p.points)}"><span class="pi">${esc(initials[p.name])}</span><span class="pp">${p.points}</span></th>`)
+        .join("")}</tr></thead><tbody>`;
 
     let lastDay = "";
     for (const g of data.games) {
@@ -122,14 +131,13 @@
         html += `<tr class="day"><td colspan="${players.length + 1}">${esc(day)}</td></tr>`;
         lastDay = day;
       }
-      html += `<tr class="${g.state === "post" ? "is-final" : ""}"><th scope="row">${gameCell(g)}</th>`;
+      html += `<tr class="${g.state === "post" ? "is-final" : g.state === "in" ? "is-live" : ""}"><th scope="row">${gameCell(g)}</th>`;
       for (const p of players) {
         const pick = p.picks[g.id] || { result: "none" };
         const team = g.teams.find((t) => t.name === pick.team);
         const mark = MARK[pick.result] ? `<span class="mark" aria-hidden="true">${MARK[pick.result]}</span>` : "";
         html += `<td class="cell"><div class="pick ${pick.result}" tabindex="0" data-player="${esc(p.name)}" data-game="${esc(g.id)}"
-          aria-label="${esc(p.name)}: ${esc(pick.team || "no pick")} ${pick.spread != null ? fmtSpread(pick.spread) : ""}, ${RESULT_TEXT[pick.result] || ""}">
-          ${team ? logo(team) : "—"}${mark}</div></td>`;
+          aria-label="${esc(p.name)}: ${esc(pick.team || "no pick")} ${pick.spread != null ? fmtSpread(pick.spread) : ""}, ${RESULT_TEXT[pick.result] || ""}">${team ? logo(team) : "—"}${mark}</div></td>`;
       }
       html += "</tr>";
     }
@@ -138,52 +146,78 @@
 
   let current = null;
 
+  function scoreLine(g) {
+    const [a, b] = g.teams;
+    if (g.state === "post" || g.state === "in") return `${esc(a.abbr)} ${a.score} – ${b.score} ${esc(b.abbr)} · ${esc(g.detail || (g.state === "post" ? "Final" : "Live"))}`;
+    return `${dayFmt.format(new Date(g.date))} · ${timeFmt.format(new Date(g.date))}`;
+  }
+
   function wireTooltip() {
     const tip = $("#tooltip");
+    let pinned = null;
 
-    const show = (el, x, y) => {
-      const g = current.games.find((x) => x.id === el.dataset.game);
-      const p = current.players.find((x) => x.name === el.dataset.player);
-      if (!g || !p) return;
-      const pick = p.picks[g.id] || { result: "none" };
-      const res = pick.result.replace("live-", "");
-      const pts = pick.result === "win" ? `+${g.points}` : pick.result === "loss" || pick.result === "push" ? "+0" : `${g.points} pt${g.points === 1 ? "" : "s"} at stake`;
-      const [a, b] = g.teams;
-      const score = g.state === "pre" ? dayFmt.format(new Date(g.date)) + " · " + timeFmt.format(new Date(g.date)) : `${a.abbr} ${a.score} – ${b.score} ${b.abbr} · ${esc(g.detail)}`;
-      tip.innerHTML = `<b>${esc(p.name)}</b>
-        ${pick.team ? `${esc(pick.team)} ${fmtSpread(pick.spread)}` : "No pick"}<br>
-        <span class="r-${esc(res)}">${RESULT_TEXT[pick.result] || ""}</span> <span class="muted">(${pts})</span><br>
-        <span class="muted">${esc(g.bowl)}<br>${score}</span>`;
+    const place = (x, y) => {
       tip.hidden = false;
       const r = tip.getBoundingClientRect();
-      const left = Math.min(window.innerWidth - r.width - 8, x + 14);
-      const top = y + r.height + 20 > window.innerHeight ? y - r.height - 12 : y + 16;
+      const left = Math.min(window.innerWidth - r.width - 8, x + 12);
+      const top = y + r.height + 20 > window.innerHeight ? y - r.height - 12 : y + 14;
       tip.style.left = `${Math.max(8, left)}px`;
       tip.style.top = `${Math.max(8, top)}px`;
     };
+
+    const contentFor = (el) => {
+      const g = current.games.find((x) => x.id === el.dataset.game);
+      if (!g) return null;
+      const lineTxt = g.line ? `${esc(g.line.favorite)} ${fmtSpread(g.line.spread)}` : "";
+      if (!el.dataset.player) {
+        return `<b>${esc(g.bowl)}</b>${esc(g.teams[0].name)} vs ${esc(g.teams[1].name)}<br>
+          <span class="muted">Line: ${lineTxt} · worth ${plural(g.points)}<br>${scoreLine(g)}</span>`;
+      }
+      const p = current.players.find((x) => x.name === el.dataset.player);
+      if (!p) return null;
+      const pick = p.picks[g.id] || { result: "none" };
+      const pts = pick.result === "win" ? `+${g.points}` : pick.result === "loss" || pick.result === "push" ? "+0" : `${plural(g.points)} at stake`;
+      return `<b>${esc(p.name)}</b>
+        ${pick.team ? `${esc(pick.team)} ${fmtSpread(pick.spread)}` : "No pick"}<br>
+        <span class="r-${esc(pick.result)}">${RESULT_TEXT[pick.result] || ""}</span> <span class="muted">(${pts})</span><br>
+        <span class="muted">${esc(g.bowl)}<br>${scoreLine(g)}</span>`;
+    };
+
+    const target = (e) => e.target.closest(".pick, .g");
+    const show = (el, x, y) => {
+      const html = contentFor(el);
+      if (!html) return;
+      tip.innerHTML = html;
+      place(x, y);
+    };
+
     const grid = $("#grid");
     grid.addEventListener("mousemove", (e) => {
-      const el = e.target.closest(".pick");
+      if (pinned) return;
+      const el = target(e);
       if (el) show(el, e.clientX, e.clientY); else tip.hidden = true;
     });
-    grid.addEventListener("mouseleave", () => (tip.hidden = true));
+    grid.addEventListener("mouseleave", () => { if (!pinned) tip.hidden = true; });
+    // Tap (phones) pins the tooltip; tapping again or elsewhere closes it.
+    document.addEventListener("click", (e) => {
+      const el = e.target.closest && target(e);
+      if (el && el !== pinned) {
+        pinned = el;
+        const r = el.getBoundingClientRect();
+        show(el, Math.min(r.left, window.innerWidth - 240), r.bottom);
+      } else {
+        pinned = null;
+        tip.hidden = true;
+      }
+    });
+    window.addEventListener("scroll", () => { if (pinned) { pinned = null; tip.hidden = true; } }, { passive: true });
     grid.addEventListener("focusin", (e) => {
       const el = e.target.closest(".pick");
       if (!el) return;
       const r = el.getBoundingClientRect();
-      show(el, r.right, r.bottom);
+      show(el, r.left, r.bottom);
     });
-    grid.addEventListener("focusout", () => (tip.hidden = true));
-  }
-
-  function scrollToNow(data) {
-    // Start the grid near the most recent / live games so the newest results are in view.
-    const idx = data.games.findIndex((g) => g.state !== "post");
-    if (idx <= 2) return;
-    const wrap = $("#grid-wrap");
-    const rows = [...wrap.querySelectorAll("tbody tr:not(.day)")];
-    const row = rows[Math.max(0, idx - 2)];
-    if (row) wrap.scrollTop = row.offsetTop - wrap.querySelector("thead").offsetHeight - 30;
+    grid.addEventListener("focusout", () => { if (!pinned) tip.hidden = true; });
   }
 
   async function load() {
@@ -196,13 +230,11 @@
     try {
       const data = await load();
       current = data;
+      const initials = initialsFor(data.players.map((p) => p.name));
       renderScoreboard(data);
-      renderLeaderboard(data);
-      renderGrid(data);
-      if (first) {
-        wireTooltip();
-        scrollToNow(data);
-      }
+      renderLeaderboard(data, initials);
+      renderGrid(data, initials);
+      if (first) wireTooltip();
       $("#updated").textContent = `Scores last updated ${stampFmt.format(new Date(data.generated_at))}.`;
     } catch (err) {
       console.error(err);

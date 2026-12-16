@@ -213,8 +213,8 @@ def main() -> int:
             "teams": teams,
             "line": line,
         })
-        # Which side covered (final) or is covering (live).
-        if state in ("in", "post") and all(t["score"] is not None for t in teams):
+        # Which side covered. Final games only: live games show a score but are never graded.
+        if state == "post" and all(t["score"] is not None for t in teams):
             fav = next(t for t in teams if t["name"] == line["favorite"]) if line else teams[0]
             dog = next(t for t in teams if t is not fav)
             m = fav["score"] + (line["spread"] if line else 0) - dog["score"]
@@ -243,19 +243,15 @@ def main() -> int:
             entry = {"team": mine["name"], "spread": spread}
             if g["state"] == "void":
                 entry["result"] = "void"
-            elif g["state"] == "pre" or mine["score"] is None:
+            elif g["state"] != "post" or mine["score"] is None:
                 entry["result"] = "pending"
                 remaining += g["points"]
             else:
                 r = grade(mine["score"] + spread - theirs["score"])
-                if g["state"] == "post":
-                    entry["result"] = r
-                    rec[r] += 1
-                    if r == "win":
-                        points += g["points"]
-                else:
-                    entry["result"] = "live-" + r
-                    remaining += g["points"]
+                entry["result"] = r
+                rec[r] += 1
+                if r == "win":
+                    points += g["points"]
             picks[g["id"]] = entry
         decided = rec["win"] + rec["loss"]
         players.append({
