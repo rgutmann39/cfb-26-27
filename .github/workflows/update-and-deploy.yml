@@ -1,12 +1,12 @@
 name: Grade picks & deploy site
 
 on:
-  # Every 10 minutes during bowl season (Dec–Jan). Times are UTC, and GitHub
-  # may delay scheduled runs by a few minutes when it's busy. Once every game is
-  # final and the last game's day has ended, the "stop" job below switches this
-  # workflow off; re-enable it under Actions if more games are added later.
+  # Every 10 minutes (UTC). GitHub may delay scheduled runs when it's busy.
+  # Once every game is final and the last game's day has ended, the "stop" job
+  # below switches this workflow off; re-enable it under Actions if more games
+  # are added later.
   schedule:
-    - cron: "*/10 * * 12,1 *"
+    - cron: "*/10 * * * *"
   push:
     branches: [main]
   workflow_dispatch: {}
