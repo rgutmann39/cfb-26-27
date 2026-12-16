@@ -1,0 +1,298 @@
+#!/usr/bin/env python3
+"""Build site/data.json for the bowl pick'em dashboard.
+
+1. Reads the picks Google Sheet (must be shared "Anyone with the link: Viewer").
+2. Reads the ESPN college-football postseason scoreboard.
+3. Matches every sheet column to an ESPN game, grades each pick against the
+   spread locked in the sheet, and writes a sanitized JSON file for the page.
+
+Only player names and picks are published: emails and form timestamps are
+dropped here and never written anywhere.
+
+Standard library only, so the GitHub Action needs no `pip install`.
+"""
+from __future__ import annotations
+
+import csv
+import io
+import json
+import os
+import re
+import sys
+import time
+import urllib.error
+import urllib.request
+from datetime import datetime, timezone
+from pathlib import Path
+
+SHEET_ID = os.environ.get("SHEET_ID", "1d24KhbfMEz0WQh384ns7vsPT1Zwd8V3txNqOi0sVfFE")
+SHEET_URL = f"https://docs.google.com/spreadsheets/d/{SHEET_ID}/gviz/tq?tqx=out:csv"
+ESPN_URL = (
+    "https://site.api.espn.com/apis/site/v2/sports/football/college-football/"
+    "scoreboard?seasontype=3&week=1&groups=80&limit=500"
+)
+ROOT = Path(__file__).resolve().parent.parent
+OUT = ROOT / "site" / "data.json"
+OVERRIDES = ROOT / "config" / "overrides.json"
+
+HEADER_RE = re.compile(r"^(?P<a>.+?) vs\. (?P<b>.+?), (?P<date>\d{1,2}/\d{1,2}), Points: (?P<pts>.+)$")
+RANK_RE = re.compile(r"\s*\((\d+)\)\s*$")
+
+# Sheet spelling -> ESPN `location`, for names a generic rule can't fix.
+ALIASES = {
+    "la tech": "louisiana tech",
+    "appalachian state": "app state",
+    "connecticut": "uconn",
+    "miami fl": "miami",
+    "miami (fl)": "miami",
+    "mississippi": "ole miss",
+}
+
+
+def fetch(url: str, attempts: int = 4) -> bytes:
+    req = urllib.request.Request(url, headers={"User-Agent": "bowl-pickem-dashboard/1.0"})
+    for i in range(attempts):
+        try:
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                return resp.read()
+        except (urllib.error.URLError, TimeoutError) as err:
+            if i == attempts - 1:
+                raise RuntimeError(f"{url} failed after {attempts} attempts: {err}") from err
+            time.sleep(5 * 2**i)
+    raise AssertionError("unreachable")
+
+
+def norm(name: str) -> str:
+    n = RANK_RE.sub("", name).strip().lower()
+    n = re.sub(r"\bst\.?$", "state", n)
+    n = re.sub(r"\s+", " ", n)
+    return ALIASES.get(n, n)
+
+
+def split_rank(name: str) -> tuple[str, int | None]:
+    m = RANK_RE.search(name)
+    return (RANK_RE.sub("", name).strip(), int(m.group(1)) if m else None)
+
+
+def tidy_player(name: str) -> str:
+    words = name.split()
+    return " ".join(w[:1].upper() + w[1:] if w.islower() else w for w in words)
+
+
+def parse_pick(cell: str) -> tuple[str, float] | None:
+    cell = cell.strip()
+    if not cell:
+        return None
+    team, _, spread = cell.rpartition(",")
+    return team.strip(), float(spread.strip())
+
+
+def load_sheet(raw: str):
+    rows = list(csv.reader(io.StringIO(raw)))
+    header, body = rows[0], rows[1:]
+    name_idx = next(i for i, h in enumerate(header) if h.strip().lower() == "name")
+
+    games = []
+    for idx, h in enumerate(header):
+        m = HEADER_RE.match(h.strip())
+        if not m:
+            continue
+        picks = [parse_pick(r[idx]) for r in body if idx < len(r)]
+        if not any(picks):
+            continue  # no one picked it (e.g. Army-Navy placeholder)
+        pts = m.group("pts").strip()
+        games.append({
+            "col": idx,
+            "header": h.strip(),
+            "sheet_teams": [m.group("a"), m.group("b")],
+            "sheet_date": m.group("date"),
+            "points": int(pts) if pts.isdigit() else 0,
+        })
+
+    players = []
+    seen = set()
+    for r in body:
+        name = tidy_player(r[name_idx].strip()) if name_idx < len(r) else ""
+        if not name:
+            continue
+        if name.lower() in seen:  # duplicate form submission: keep the latest row
+            players = [p for p in players if p["name"].lower() != name.lower()]
+        seen.add(name.lower())
+        players.append({"name": name, "row": r})
+    return games, players
+
+
+def espn_index(events):
+    by_pair = {}
+    for e in events:
+        comp = e["competitions"][0]
+        key = frozenset(norm(t["team"]["location"]) for t in comp["competitors"])
+        by_pair.setdefault(key, []).append(e)
+    return by_pair
+
+
+def team_payload(t, sheet_name):
+    team = t["team"]
+    clean, rank = split_rank(sheet_name)
+    tid = team.get("id")
+    score = t.get("score")
+    return {
+        "name": clean,
+        "rank": rank,
+        "espn_id": tid,
+        "abbr": team.get("abbreviation"),
+        "full": team.get("displayName"),
+        "color": "#" + team["color"] if team.get("color") else None,
+        "logo": team.get("logo") or (f"https://a.espncdn.com/i/teamlogos/ncaa/500/{tid}.png" if tid else None),
+        "logo_dark": f"https://a.espncdn.com/i/teamlogos/ncaa/500-dark/{tid}.png" if tid else None,
+        "score": int(score) if score not in (None, "") else None,
+        "home": t.get("homeAway") == "home",
+    }
+
+
+def game_state(e) -> str:
+    st = e["status"]["type"]
+    name = st.get("name", "")
+    if name in ("STATUS_CANCELED", "STATUS_POSTPONED", "STATUS_FORFEIT"):
+        return "void"
+    return {"pre": "pre", "in": "in", "post": "post"}.get(st.get("state"), "pre")
+
+
+def grade(margin: float) -> str:
+    return "win" if margin > 0 else "loss" if margin < 0 else "push"
+
+
+def main() -> int:
+    sheet_raw = fetch(SHEET_URL).decode("utf-8")
+    if sheet_raw.lstrip().startswith("<"):
+        raise RuntimeError("Google returned HTML, not CSV: is the sheet still shared 'Anyone with the link'?")
+    espn = json.loads(fetch(ESPN_URL))
+    overrides = json.loads(OVERRIDES.read_text()) if OVERRIDES.exists() else {}
+
+    sheet_games, sheet_players = load_sheet(sheet_raw)
+    events = espn.get("events", [])
+    by_pair = espn_index(events)
+    by_id = {e["id"]: e for e in events}
+
+    games, unmatched = [], []
+    for g in sheet_games:
+        event = None
+        if g["header"] in overrides:
+            event = by_id.get(str(overrides[g["header"]]))
+        if event is None:
+            cands = by_pair.get(frozenset(norm(n) for n in g["sheet_teams"]), [])
+            event = cands[0] if cands else None
+        if event is None:
+            unmatched.append(g["header"])
+            continue
+
+        comp = event["competitions"][0]
+        by_norm = {norm(t["team"]["location"]): t for t in comp["competitors"]}
+        teams = [team_payload(by_norm[norm(n)], n) for n in g["sheet_teams"]]
+        notes = comp.get("notes") or []
+        bowl = notes[0].get("headline", "") if notes else event.get("name", "")
+
+        # The line every player saw comes from the sheet itself.
+        line = None
+        for p in sheet_players:
+            pick = parse_pick(p["row"][g["col"]]) if g["col"] < len(p["row"]) else None
+            if pick:
+                team_name, spread = pick
+                fav = team_name if spread < 0 else next(n for n in g["sheet_teams"] if norm(n) != norm(team_name))
+                line = {"favorite": split_rank(fav)[0], "spread": -abs(spread)}
+                break
+
+        state = game_state(event)
+        g.update({
+            "id": event["id"],
+            "bowl": bowl,
+            "date": event["date"],
+            "venue": (comp.get("venue") or {}).get("fullName"),
+            "state": state,
+            "detail": event["status"]["type"].get("shortDetail", ""),
+            "teams": teams,
+            "line": line,
+        })
+        # Which side covered (final) or is covering (live).
+        if state in ("in", "post") and all(t["score"] is not None for t in teams):
+            fav = next(t for t in teams if t["name"] == line["favorite"]) if line else teams[0]
+            dog = next(t for t in teams if t is not fav)
+            m = fav["score"] + (line["spread"] if line else 0) - dog["score"]
+            g["cover"] = "push" if m == 0 else (fav["name"] if m > 0 else dog["name"])
+        games.append(g)
+
+    if unmatched:
+        print("WARNING: no ESPN game found for:", *unmatched, sep="\n  ", file=sys.stderr)
+        print("Add them to config/overrides.json as {\"<sheet header>\": <espn event id>}", file=sys.stderr)
+
+    games.sort(key=lambda g: g["date"])
+
+    players = []
+    for p in sheet_players:
+        rec = {"win": 0, "loss": 0, "push": 0}
+        points, remaining, picks = 0, 0, {}
+        for g in games:
+            cell = p["row"][g["col"]] if g["col"] < len(p["row"]) else ""
+            pick = parse_pick(cell)
+            if not pick:
+                picks[g["id"]] = {"result": "none"}
+                continue
+            team_name, spread = pick
+            mine = next(t for t in g["teams"] if norm(t["name"]) == norm(team_name))
+            theirs = next(t for t in g["teams"] if t is not mine)
+            entry = {"team": mine["name"], "spread": spread}
+            if g["state"] == "void":
+                entry["result"] = "void"
+            elif g["state"] == "pre" or mine["score"] is None:
+                entry["result"] = "pending"
+                remaining += g["points"]
+            else:
+                r = grade(mine["score"] + spread - theirs["score"])
+                if g["state"] == "post":
+                    entry["result"] = r
+                    rec[r] += 1
+                    if r == "win":
+                        points += g["points"]
+                else:
+                    entry["result"] = "live-" + r
+                    remaining += g["points"]
+            picks[g["id"]] = entry
+        decided = rec["win"] + rec["loss"]
+        players.append({
+            "name": p["name"],
+            "points": points,
+            "record": rec,
+            "pct": round(rec["win"] / decided, 3) if decided else None,
+            "max_points": points + remaining,
+            "picks": picks,
+        })
+
+    players.sort(key=lambda p: (-p["points"], -p["record"]["win"], p["name"].lower()))
+    rank = 0
+    for i, p in enumerate(players):
+        if i == 0 or p["points"] != players[i - 1]["points"]:
+            rank = i + 1
+        p["rank"] = rank
+    for p in players:
+        p["tied"] = sum(1 for q in players if q["rank"] == p["rank"]) > 1
+
+    for g in games:
+        for k in ("col", "header", "sheet_teams"):
+            g.pop(k, None)
+
+    out = {
+        "title": "Bowl Season Pick'em 2026–27",
+        "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "total_points": sum(g["points"] for g in games),
+        "games": games,
+        "players": players,
+    }
+    OUT.parent.mkdir(parents=True, exist_ok=True)
+    OUT.write_text(json.dumps(out, indent=1, ensure_ascii=False))
+    done = sum(1 for g in games if g["state"] == "post")
+    print(f"Wrote {OUT.relative_to(ROOT)}: {len(players)} players, {len(games)} games ({done} final)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

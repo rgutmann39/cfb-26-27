@@ -1,0 +1,52 @@
+name: Grade picks & deploy site
+
+on:
+  # Every 15 minutes through bowl season (Dec 15 – Jan 27). Times are UTC.
+  # GitHub may delay scheduled runs by a few minutes when it's busy.
+  schedule:
+    - cron: "*/15 * 15-31 12 *"
+    - cron: "*/15 * 1-27 1 *"
+  push:
+    branches: [main]
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # Reads the Google Sheet + ESPN scores and writes site/data.json.
+      # If either source is down the job fails and the last good deploy stays live.
+      - name: Grade picks
+        run: python scripts/build_data.py
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

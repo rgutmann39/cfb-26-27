@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Bowl Season Pick'em 2026–27</title>
+  <meta name="description" content="Live leaderboard and pick grid for our 2026–27 college football bowl pick'em, graded against the spread.">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Graduate&family=Oswald:wght@500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="hero">
+    <div class="field" aria-hidden="true">
+      <span>10</span><span>20</span><span>30</span><span>40</span><span>50</span><span>40</span><span>30</span><span>20</span><span>10</span>
+    </div>
+    <div class="hero-inner">
+      <p class="eyebrow">College Football · 2026–27 Bowl Season</p>
+      <h1>Bowl Pick'em</h1>
+      <p class="sub">Every bowl &amp; playoff game, picked against the spread. Scores grade themselves.</p>
+      <div class="scoreboard" id="scoreboard" aria-live="polite"></div>
+    </div>
+  </header>
+
+  <main>
+    <section class="card" id="leaderboard-section">
+      <div class="section-head">
+        <h2><span class="ico" aria-hidden="true">🏆</span> Leaderboard</h2>
+        <p class="hint">Points = sum of each correct pick's game value. Bar shows points earned, with the faint part showing points still in play.</p>
+      </div>
+      <ol class="leaderboard" id="leaderboard"></ol>
+    </section>
+
+    <section class="card" id="grid-section">
+      <div class="section-head">
+        <h2><span class="ico" aria-hidden="true">🏈</span> Pick Grid</h2>
+        <div class="legend" role="list">
+          <span role="listitem"><i class="sw win">✓</i> Covered</span>
+          <span role="listitem"><i class="sw loss">✗</i> Didn't cover</span>
+          <span role="listitem"><i class="sw push">P</i> Push</span>
+          <span role="listitem"><i class="sw live"></i> Live (covering / not)</span>
+          <span role="listitem"><i class="sw pending"></i> Upcoming</span>
+        </div>
+      </div>
+      <div class="grid-wrap" id="grid-wrap">
+        <table class="grid" id="grid"></table>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <p id="updated"></p>
+    <p>Scores from ESPN. Spreads locked at the time picks were submitted. Page refreshes itself automatically during bowl season.</p>
+  </footer>
+
+  <div class="tooltip" id="tooltip" role="tooltip" hidden></div>
+  <script src="app.js"></script>
+</body>
+</html>
