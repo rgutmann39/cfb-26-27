@@ -22,8 +22,9 @@ import sys
 import time
 import urllib.error
 import urllib.request
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 SHEET_ID = os.environ.get("SHEET_ID", "1d24KhbfMEz0WQh384ns7vsPT1Zwd8V3txNqOi0sVfFE")
 SHEET_URL = f"https://docs.google.com/spreadsheets/d/{SHEET_ID}/gviz/tq?tqx=out:csv"
@@ -34,6 +35,7 @@ ESPN_URL = (
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "site" / "data.json"
 OVERRIDES = ROOT / "config" / "overrides.json"
+SEASON_TZ = ZoneInfo("America/New_York")
 
 HEADER_RE = re.compile(r"^(?P<a>.+?) vs\. (?P<b>.+?), (?P<date>\d{1,2}/\d{1,2}), Points: (?P<pts>.+)$")
 RANK_RE = re.compile(r"\s*\((\d+)\)\s*$")
@@ -158,6 +160,18 @@ def game_state(e) -> str:
     return {"pre": "pre", "in": "in", "post": "post"}.get(st.get("state"), "pre")
 
 
+def season_status(games, now: datetime) -> tuple[bool, str | None]:
+    """The season is over once every game is final (or canceled) and the
+    calendar day (Eastern time) of the last game has ended."""
+    if not games:
+        return False, None
+    last = max(datetime.fromisoformat(g["date"].replace("Z", "+00:00")) for g in games)
+    last_day = last.astimezone(SEASON_TZ).date()
+    end_of_day = datetime.combine(last_day + timedelta(days=1), datetime.min.time(), SEASON_TZ)
+    all_done = all(g["state"] in ("post", "void") for g in games)
+    return all_done and now >= end_of_day, end_of_day.isoformat()
+
+
 def grade(margin: float) -> str:
     return "win" if margin > 0 else "loss" if margin < 0 else "push"
 
@@ -276,9 +290,13 @@ def main() -> int:
         for k in ("col", "header", "sheet_teams"):
             g.pop(k, None)
 
+    now = datetime.now(timezone.utc)
+    season_over, refresh_until = season_status(games, now)
     out = {
         "title": "Bowl Season Pick'em 2026–27",
-        "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "generated_at": now.isoformat(timespec="seconds"),
+        "season_over": season_over,
+        "refresh_until": refresh_until,
         "total_points": sum(g["points"] for g in games),
         "games": games,
         "players": players,
@@ -287,6 +305,10 @@ def main() -> int:
     OUT.write_text(json.dumps(out, indent=1, ensure_ascii=False))
     done = sum(1 for g in games if g["state"] == "post")
     print(f"Wrote {OUT.relative_to(ROOT)}: {len(players)} players, {len(games)} games ({done} final)")
+    print(f"Season over: {season_over} (auto-refresh runs until all games are final and {refresh_until} has passed)")
+    if os.environ.get("GITHUB_OUTPUT"):
+        with open(os.environ["GITHUB_OUTPUT"], "a") as fh:
+            fh.write(f"season_over={'true' if season_over else 'false'}\n")
     return 0
 
 

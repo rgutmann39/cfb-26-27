@@ -8,7 +8,7 @@ pick-by-pick heat map, graded against the spread automatically as games go final
 ```
 Google Form → Google Sheet ─┐
                             ├─ scripts/build_data.py ─→ site/data.json ─→ GitHub Pages
-ESPN scoreboard API ────────┘        (GitHub Action, every 15 min Dec 15 – Jan 27)
+ESPN scoreboard API ────────┘        (GitHub Action, every 10 min until the last game's day ends)
 ```
 
 1. **Picks** come straight from the Google Sheet (read via its public CSV export), so edits to
@@ -45,7 +45,9 @@ ESPN scoreboard API ────────┘        (GitHub Action, every 15 
 | New games added to the form (e.g. CFP quarterfinals) | Nothing: new columns are picked up and matched to ESPN automatically |
 | A game shows a warning "no ESPN game found" in the Action log | Add `"<exact sheet column header>": <espn event id>` to `config/overrides.json` |
 | Change the sheet | Set the `SHEET_ID` env var in the workflow (defaults to the current sheet) |
-| Extend the update window | Edit the two `cron` lines in `.github/workflows/update-and-deploy.yml` |
+| Refreshing stopped after the season | By design: once every game is final and the last game's day (Eastern) has ended, the workflow disables itself after one last deploy |
+| Games added after refreshing stopped | Actions → *Grade picks & deploy site* → **Enable workflow**, then Run workflow |
+| Scheduled runs never start | GitHub only registers a schedule when the workflow file is pushed to the **default** branch. Make sure `main` is the default branch, then push any change to the workflow file |
 
 ## Run locally
 

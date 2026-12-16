@@ -1,11 +1,12 @@
 name: Grade picks & deploy site
 
 on:
-  # Every 15 minutes through bowl season (Dec 15 – Jan 27). Times are UTC.
-  # GitHub may delay scheduled runs by a few minutes when it's busy.
+  # Every 10 minutes during bowl season (Dec–Jan). Times are UTC, and GitHub
+  # may delay scheduled runs by a few minutes when it's busy. Once every game is
+  # final and the last game's day has ended, the "stop" job below switches this
+  # workflow off; re-enable it under Actions if more games are added later.
   schedule:
-    - cron: "*/15 * 15-31 12 *"
-    - cron: "*/15 * 1-27 1 *"
+    - cron: "*/10 * * 12,1 *"
   push:
     branches: [main]
   workflow_dispatch: {}
@@ -23,6 +24,8 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      season_over: ${{ steps.grade.outputs.season_over }}
     steps:
       - uses: actions/checkout@v4
 
@@ -33,6 +36,7 @@ jobs:
       # Reads the Google Sheet + ESPN scores and writes site/data.json.
       # If either source is down the job fails and the last good deploy stays live.
       - name: Grade picks
+        id: grade
         run: python scripts/build_data.py
 
       - uses: actions/configure-pages@v5
@@ -50,3 +54,16 @@ jobs:
     steps:
       - id: deployment
         uses: actions/deploy-pages@v4
+
+  # After the final deploy of the season, turn off the schedule.
+  stop:
+    needs: [build, deploy]
+    if: needs.build.outputs.season_over == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Disable this workflow
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow disable "${{ github.workflow }}" --repo "${{ github.repository }}"

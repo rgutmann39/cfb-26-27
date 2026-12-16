@@ -235,7 +235,9 @@
       renderLeaderboard(data, initials);
       renderGrid(data, initials);
       if (first) wireTooltip();
-      $("#updated").textContent = `Scores last updated ${stampFmt.format(new Date(data.generated_at))}.`;
+      $("#updated").textContent = data.season_over
+        ? `Season complete. These are the final standings (last updated ${stampFmt.format(new Date(data.generated_at))}).`
+        : `Scores last updated ${stampFmt.format(new Date(data.generated_at))}. Checks for new scores every 10 minutes.`;
     } catch (err) {
       console.error(err);
       $("#updated").textContent = "Couldn't load the latest data. Try refreshing in a minute.";
