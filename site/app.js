@@ -117,8 +117,8 @@
   }
 
   function renderGrid(data, initials) {
-    // Leaderboard order, read right-to-left: rank 1 sits in the far-right column.
-    const players = [...data.players].reverse();
+    // Same order as the leaderboard: rank 1 in the far-left player column.
+    const players = data.players;
     let html = `<colgroup><col class="c-game">${players.map(() => "<col>").join("")}</colgroup>
       <thead><tr><th class="game-h" scope="col">Game</th>${players
         .map((p) => `<th scope="col" class="ph${p.rank === 1 ? " lead" : ""}" title="${esc(p.name)} · ${plural(p.points)}"><span class="pi">${esc(initials[p.name])}</span><span class="pp">${p.points}</span></th>`)
