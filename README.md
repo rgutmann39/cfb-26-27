@@ -13,6 +13,8 @@ ESPN scoreboard API ────────┘        (GitHub Action, every 10 
 
 1. **Picks** come straight from the Google Sheet (read via its public CSV export), so edits to
    the sheet show up on the next run. The sheet must stay shared as *Anyone with the link → Viewer*.
+   Games added outside the form live in `config/extra_picks.csv`, in the same column format, and are
+   joined to the sheet by player name. If the sheet has picks for the same matchup, the sheet wins.
 2. **Scores** come from ESPN's public college-football scoreboard (postseason).
 3. Each pick is graded with the spread **locked in the sheet**, not ESPN's moving line:
    `picked team score + spread − opponent score` > 0 is a win, < 0 a loss, = 0 a push.
@@ -43,6 +45,7 @@ ESPN scoreboard API ────────┘        (GitHub Action, every 10 
 |---|---|
 | Force a refresh now | Actions → *Grade picks & deploy site* → Run workflow |
 | New games added to the form (e.g. CFP quarterfinals) | Nothing: new columns are picked up and matched to ESPN automatically |
+| Add games without the form | Add a column to `config/extra_picks.csv` (`Team A vs. Team B, M/D, Points: N`, cells like `Utah, +1.0`); names must match the sheet |
 | A game shows a warning "no ESPN game found" in the Action log | Add `"<exact sheet column header>": <espn event id>` to `config/overrides.json` |
 | Change the sheet | Set the `SHEET_ID` env var in the workflow (defaults to the current sheet) |
 | Refreshing stopped after the season | By design: once every game is final and the last game's day (Eastern) has ended, the workflow disables itself after one last deploy |

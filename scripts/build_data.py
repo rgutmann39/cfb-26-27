@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Build site/data.json for the bowl pick'em dashboard.
 
-1. Reads the picks Google Sheet (must be shared "Anyone with the link: Viewer").
+1. Reads the picks Google Sheet (must be shared "Anyone with the link: Viewer")
+   and appends any extra games from config/extra_picks.csv.
 2. Reads the ESPN college-football postseason scoreboard.
 3. Matches every sheet column to an ESPN game, grades each pick against the
    spread locked in the sheet, and writes a sanitized JSON file for the page.
@@ -35,6 +36,7 @@ ESPN_URL = (
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "site" / "data.json"
 OVERRIDES = ROOT / "config" / "overrides.json"
+EXTRA_PICKS = ROOT / "config" / "extra_picks.csv"
 SEASON_TZ = ZoneInfo("America/New_York")
 
 HEADER_RE = re.compile(r"^(?P<a>.+?) vs\. (?P<b>.+?), (?P<date>\d{1,2}/\d{1,2}), Points: (?P<pts>.+)$")
@@ -89,8 +91,41 @@ def parse_pick(cell: str) -> tuple[str, float] | None:
     return team.strip(), float(spread.strip())
 
 
-def load_sheet(raw: str):
-    rows = list(csv.reader(io.StringIO(raw)))
+def matchup(header: str) -> frozenset | None:
+    m = HEADER_RE.match(header.strip())
+    return frozenset((norm(m.group("a")), norm(m.group("b")))) if m else None
+
+
+def add_extra_picks(rows: list[list[str]], extra_raw: str) -> list[list[str]]:
+    """Append the games in extra_picks.csv to the sheet's rows, joined on player name.
+
+    A game the sheet already has picks for is skipped, so the sheet always wins.
+    """
+    header, body = rows[0], rows[1:]
+    extra = list(csv.reader(io.StringIO(extra_raw)))
+    if not extra:
+        return rows
+    in_sheet = {matchup(h) for i, h in enumerate(header) if any(i < len(r) and r[i].strip() for r in body)}
+    cols = [i for i, h in enumerate(extra[0]) if matchup(h) and matchup(h) not in in_sheet]
+    by_name = {tidy_player(r[0]).lower(): r for r in extra[1:] if r and r[0].strip()}
+    name_idx = next(i for i, h in enumerate(header) if h.strip().lower() == "name")
+
+    out = [header + [extra[0][i] for i in cols]]
+    found = set()
+    for r in body:
+        key = tidy_player(r[name_idx]).lower() if name_idx < len(r) else ""
+        picks = by_name.get(key, [])
+        found.add(key)
+        padded = r + [""] * (len(header) - len(r))
+        out.append(padded + [picks[i] if i < len(picks) else "" for i in cols])
+    missing = sorted(set(by_name) - found)
+    if missing:
+        print("WARNING: extra_picks.csv names not in the sheet:", *missing, sep="\n  ", file=sys.stderr)
+    return out
+
+
+def load_sheet(raw: str, extra_raw: str = ""):
+    rows = add_extra_picks(list(csv.reader(io.StringIO(raw))), extra_raw)
     header, body = rows[0], rows[1:]
     name_idx = next(i for i, h in enumerate(header) if h.strip().lower() == "name")
 
@@ -183,7 +218,8 @@ def main() -> int:
     espn = json.loads(fetch(ESPN_URL))
     overrides = json.loads(OVERRIDES.read_text()) if OVERRIDES.exists() else {}
 
-    sheet_games, sheet_players = load_sheet(sheet_raw)
+    extra_raw = EXTRA_PICKS.read_text(encoding="utf-8") if EXTRA_PICKS.exists() else ""
+    sheet_games, sheet_players = load_sheet(sheet_raw, extra_raw)
     events = espn.get("events", [])
     by_pair = espn_index(events)
     by_id = {e["id"]: e for e in events}
