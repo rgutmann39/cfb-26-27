@@ -52,6 +52,10 @@ ALIASES = {
     "mississippi": "ole miss",
 }
 
+# ESPN's dark-background logo for these teams is plain white, so use the
+# standard full-color logo instead. Keyed by ESPN team id.
+COLOR_LOGO_IDS = {"251", "254"}  # Texas, Utah
+
 
 def fetch(url: str, attempts: int = 4) -> bytes:
     req = urllib.request.Request(url, headers={"User-Agent": "bowl-pickem-dashboard/1.0"})
@@ -173,6 +177,8 @@ def team_payload(t, sheet_name):
     clean, rank = split_rank(sheet_name)
     tid = team.get("id")
     score = t.get("score")
+    logo = team.get("logo") or (f"https://a.espncdn.com/i/teamlogos/ncaa/500/{tid}.png" if tid else None)
+    logo_dark = f"https://a.espncdn.com/i/teamlogos/ncaa/500-dark/{tid}.png" if tid else None
     return {
         "name": clean,
         "rank": rank,
@@ -180,8 +186,8 @@ def team_payload(t, sheet_name):
         "abbr": team.get("abbreviation"),
         "full": team.get("displayName"),
         "color": "#" + team["color"] if team.get("color") else None,
-        "logo": team.get("logo") or (f"https://a.espncdn.com/i/teamlogos/ncaa/500/{tid}.png" if tid else None),
-        "logo_dark": f"https://a.espncdn.com/i/teamlogos/ncaa/500-dark/{tid}.png" if tid else None,
+        "logo": logo,
+        "logo_dark": logo if tid in COLOR_LOGO_IDS else logo_dark,
         "score": int(score) if score not in (None, "") else None,
         "home": t.get("homeAway") == "home",
     }
