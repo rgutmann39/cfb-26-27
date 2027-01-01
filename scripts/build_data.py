@@ -37,6 +37,7 @@ ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "site" / "data.json"
 OVERRIDES = ROOT / "config" / "overrides.json"
 EXTRA_PICKS = ROOT / "config" / "extra_picks.csv"
+UPCOMING = ROOT / "config" / "upcoming_games.json"
 SEASON_TZ = ZoneInfo("America/New_York")
 
 HEADER_RE = re.compile(r"^(?P<a>.+?) vs\. (?P<b>.+?), (?P<date>\d{1,2}/\d{1,2}), Points: (?P<pts>.+)$")
@@ -176,6 +177,8 @@ def team_payload(t, sheet_name):
     team = t["team"]
     clean, rank = split_rank(sheet_name)
     tid = team.get("id")
+    if tid and tid.startswith("-"):  # ESPN's "TBD" stand-in for an undecided team
+        tid = None
     score = t.get("score")
     logo = team.get("logo") or (f"https://a.espncdn.com/i/teamlogos/ncaa/500/{tid}.png" if tid else None)
     logo_dark = f"https://a.espncdn.com/i/teamlogos/ncaa/500-dark/{tid}.png" if tid else None
@@ -191,6 +194,45 @@ def team_payload(t, sheet_name):
         "score": int(score) if score not in (None, "") else None,
         "home": t.get("homeAway") == "home",
     }
+
+
+def event_info(event) -> dict:
+    comp = event["competitions"][0]
+    notes = comp.get("notes") or []
+    return {
+        "id": event["id"],
+        "bowl": notes[0].get("headline", "") if notes else event.get("name", ""),
+        "date": event["date"],
+        "venue": (comp.get("venue") or {}).get("fullName"),
+        "state": game_state(event),
+        "detail": event["status"]["type"].get("shortDetail", ""),
+    }
+
+
+def upcoming_games(config: dict, by_id: dict, picked_ids: set) -> list[dict]:
+    """Games worth points that nobody has picked yet, keyed by ESPN event id.
+
+    Teams come from ESPN, so "TBD" fills in by itself. Once a game has picks
+    (in the sheet or extra_picks.csv), that entry replaces this one.
+    """
+    games = []
+    for event_id, cfg in config.items():
+        if event_id in picked_ids:
+            continue
+        event = by_id.get(event_id)
+        if event is None:
+            print(f"WARNING: upcoming_games.json: no ESPN event {event_id} ({cfg.get('game')})", file=sys.stderr)
+            continue
+        teams = [team_payload(t, t["team"]["location"]) for t in event["competitions"][0]["competitors"]]
+        games.append({
+            **event_info(event),
+            "bowl": cfg["game"],
+            "points": cfg["points"],
+            "teams": teams,
+            "line": None,
+            "awaiting_picks": True,
+        })
+    return games
 
 
 def game_state(e) -> str:
@@ -245,8 +287,6 @@ def main() -> int:
         comp = event["competitions"][0]
         by_norm = {norm(t["team"]["location"]): t for t in comp["competitors"]}
         teams = [team_payload(by_norm[norm(n)], n) for n in g["sheet_teams"]]
-        notes = comp.get("notes") or []
-        bowl = notes[0].get("headline", "") if notes else event.get("name", "")
 
         # The line every player saw comes from the sheet itself.
         line = None
@@ -258,19 +298,13 @@ def main() -> int:
                 line = {"favorite": split_rank(fav)[0], "spread": -abs(spread)}
                 break
 
-        state = game_state(event)
         g.update({
-            "id": event["id"],
-            "bowl": bowl,
-            "date": event["date"],
-            "venue": (comp.get("venue") or {}).get("fullName"),
-            "state": state,
-            "detail": event["status"]["type"].get("shortDetail", ""),
+            **event_info(event),
             "teams": teams,
             "line": line,
         })
         # Which side covered. Final games only: live games show a score but are never graded.
-        if state == "post" and all(t["score"] is not None for t in teams):
+        if g["state"] == "post" and all(t["score"] is not None for t in teams):
             fav = next(t for t in teams if t["name"] == line["favorite"]) if line else teams[0]
             dog = next(t for t in teams if t is not fav)
             m = fav["score"] + (line["spread"] if line else 0) - dog["score"]
@@ -281,6 +315,8 @@ def main() -> int:
         print("WARNING: no ESPN game found for:", *unmatched, sep="\n  ", file=sys.stderr)
         print("Add them to config/overrides.json as {\"<sheet header>\": <espn event id>}", file=sys.stderr)
 
+    upcoming = json.loads(UPCOMING.read_text()) if UPCOMING.exists() else {}
+    games += upcoming_games(upcoming, by_id, {g["id"] for g in games})
     games.sort(key=lambda g: g["date"])
 
     players = []
@@ -288,6 +324,12 @@ def main() -> int:
         rec = {"win": 0, "loss": 0, "push": 0}
         points, remaining, picks = 0, 0, {}
         for g in games:
+            if g.get("awaiting_picks"):
+                # Still up for grabs, so it counts toward everyone's maximum until it's played.
+                is_open = g["state"] == "pre"
+                picks[g["id"]] = {"result": "open" if is_open else "none"}
+                remaining += g["points"] if is_open else 0
+                continue
             cell = p["row"][g["col"]] if g["col"] < len(p["row"]) else ""
             pick = parse_pick(cell)
             if not pick:

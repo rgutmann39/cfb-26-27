@@ -46,6 +46,7 @@ ESPN scoreboard API ────────┘        (GitHub Action, every 10 
 | Force a refresh now | Actions → *Grade picks & deploy site* → Run workflow |
 | New games added to the form (e.g. CFP quarterfinals) | Nothing: new columns are picked up and matched to ESPN automatically |
 | Add games without the form | Add a column to `config/extra_picks.csv` (`Team A vs. Team B, M/D, Points: N`, cells like `Utah, +1.0`); names must match the sheet |
+| List a game before its teams or picks are known | Add `"<espn event id>": {"game": "<short name>", "points": N}` to `config/upcoming_games.json`. Teams fill in from ESPN, and the entry is replaced automatically once the game has picks (sheet or `extra_picks.csv`; the points then come from that column's header) |
 | A game shows a warning "no ESPN game found" in the Action log | Add `"<exact sheet column header>": <espn event id>` to `config/overrides.json` |
 | Change the sheet | Set the `SHEET_ID` env var in the workflow (defaults to the current sheet) |
 | Refreshing stopped after the season | By design: once every game is final and the last game's day (Eastern) has ended, the workflow disables itself after one last deploy |

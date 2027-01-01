@@ -6,10 +6,11 @@
   const fmtSpread = (n) => (n > 0 ? `+${n}` : n === 0 ? "PK" : `${n}`).replace(".0", "").replace("-", "−");
   const plural = (n) => `${n} pt${n === 1 ? "" : "s"}`;
   // Only final games are graded; upcoming and in-progress picks stay neutral.
-  const RESULT_TEXT = { win: "Covered ✓", loss: "Didn't cover ✗", push: "Push", pending: "Not final yet", void: "Game canceled", none: "No pick" };
+  const RESULT_TEXT = { win: "Covered ✓", loss: "Didn't cover ✗", push: "Push", pending: "Not final yet", void: "Game canceled", none: "No pick", open: "Picks not in yet" };
   const MARK = { win: "✓", loss: "✗", push: "P" };
 
   function logo(team, cls = "logo") {
+    if (team && !team.espn_id) return `<span class="logo-fallback" aria-hidden="true">?</span>`; // team not decided yet
     if (!team || !team.logo) return `<span class="logo-fallback">${esc(team?.abbr || "?")}</span>`;
     // Dark-background logo variant first; fall back to the standard logo, then to the abbreviation.
     return `<img class="${cls}" src="${esc(team.logo_dark || team.logo)}" alt="${esc(team.name)}" loading="lazy"
@@ -137,7 +138,7 @@
         const team = g.teams.find((t) => t.name === pick.team);
         const mark = MARK[pick.result] ? `<span class="mark" aria-hidden="true">${MARK[pick.result]}</span>` : "";
         html += `<td class="cell"><div class="pick ${pick.result}" tabindex="0" data-player="${esc(p.name)}" data-game="${esc(g.id)}"
-          aria-label="${esc(p.name)}: ${esc(pick.team || "no pick")} ${pick.spread != null ? fmtSpread(pick.spread) : ""}, ${RESULT_TEXT[pick.result] || ""}">${team ? logo(team) : "—"}${mark}</div></td>`;
+          aria-label="${esc(p.name)}: ${pick.team ? `${esc(pick.team)} ${fmtSpread(pick.spread)}, ` : ""}${RESULT_TEXT[pick.result] || ""}">${team ? logo(team) : "—"}${mark}</div></td>`;
       }
       html += "</tr>";
     }
@@ -168,7 +169,7 @@
     const contentFor = (el) => {
       const g = current.games.find((x) => x.id === el.dataset.game);
       if (!g) return null;
-      const lineTxt = g.line ? `${esc(g.line.favorite)} ${fmtSpread(g.line.spread)}` : "";
+      const lineTxt = g.line ? `${esc(g.line.favorite)} ${fmtSpread(g.line.spread)}` : "TBD";
       if (!el.dataset.player) {
         return `<b>${esc(g.bowl)}</b>${esc(g.teams[0].name)} vs ${esc(g.teams[1].name)}<br>
           <span class="muted">Line: ${lineTxt} · worth ${plural(g.points)}<br>${scoreLine(g)}</span>`;
@@ -178,8 +179,8 @@
       const pick = p.picks[g.id] || { result: "none" };
       const pts = pick.result === "win" ? `+${g.points}` : pick.result === "loss" || pick.result === "push" ? "+0" : `${plural(g.points)} at stake`;
       return `<b>${esc(p.name)}</b>
-        ${pick.team ? `${esc(pick.team)} ${fmtSpread(pick.spread)}` : "No pick"}<br>
-        <span class="r-${esc(pick.result)}">${RESULT_TEXT[pick.result] || ""}</span> <span class="muted">(${pts})</span><br>
+        ${pick.team ? `${esc(pick.team)} ${fmtSpread(pick.spread)}` : RESULT_TEXT[pick.result]}<br>
+        <span class="r-${esc(pick.result)}">${pick.team ? RESULT_TEXT[pick.result] || "" : ""}</span> <span class="muted">(${pts})</span><br>
         <span class="muted">${esc(g.bowl)}<br>${scoreLine(g)}</span>`;
     };
 
